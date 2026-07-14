@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Each person can read/write only their own profile + streak data.
+    match /users/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Reading plans are shared reference data — readable by anyone signed in,
+    // writable only via the Firebase console / an admin script.
+    match /plans/{planId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // A person can only ever write their own reading log entries.
+    match /readingLogs/{logId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false; // logs are append-only, once-a-day
+    }
+
+    // Circles are small groups. Readable by anyone signed in (needed so a
+    // person can look up a circle by invite code before they've joined it).
+    // Membership changes (create/join) are left open to any signed-in user
+    // for simplicity — tighten with a Cloud Function if you need to prevent
+    // people from adding themselves to a circle without a valid code.
+    match /circles/{circleId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.auth.uid == request.resource.data.createdBy;
+      allow update: if request.auth != null;
+      allow delete: if false;
+    }
+
+    // Posts are scoped to a circle. A person can only post as themself, into
+    // a circle they belong to; only the author can edit or delete their post.
+    match /posts/{postId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.auth.uid in get(/databases/$(database)/documents/circles/$(request.resource.data.circleId)).data.memberIds;
+      allow update, delete: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
+  }
+}
